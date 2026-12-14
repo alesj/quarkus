@@ -23,21 +23,24 @@ public class GrpcWebClientDevModeTest {
 
     @Test
     void protoChangeRegeneratesTheClient() {
-        when().get("/grpc/client.js")
+        when().get("/grpc/index.js")
+                .then()
+                .statusCode(200)
+                .body(containsString("export * as Browser from \"./browser.Browser.js\""));
+        when().get("/grpc/browser.Browser.js")
                 .then()
                 .statusCode(200)
                 .body(containsString("/v1/browser/"))
                 .body(containsString("export async function hello"));
-        when().get("/grpc/client.d.ts")
+        when().get("/grpc/types.d.ts")
                 .then()
                 .statusCode(200)
-                .body(containsString("export interface HelloRequest"))
-                .body(containsString("export function hello"));
+                .body(containsString("export interface HelloRequest"));
 
         test.modifyFile("proto/browser.proto",
                 text -> text.replace("/v1/browser/{name}", "/v2/browser/{name}"));
 
-        Awaitility.await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> when().get("/grpc/client.js")
+        Awaitility.await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> when().get("/grpc/browser.Browser.js")
                 .then()
                 .statusCode(200)
                 .body(containsString("/v2/browser/")));

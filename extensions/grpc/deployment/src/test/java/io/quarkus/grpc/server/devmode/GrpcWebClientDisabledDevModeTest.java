@@ -19,8 +19,8 @@ public class GrpcWebClientDisabledDevModeTest {
 
     @Test
     void disabledClientIsNotGeneratedOrServed() {
+        when().get("/grpc/index.js").then().statusCode(404);
+        when().get("/grpc/browser.Browser.js").then().statusCode(404);
         when().get("/grpc/client.js").then().statusCode(404);
-        when().get("/grpc/client.d.ts").then().statusCode(404);
-        when().get("/grpc/client.ts").then().statusCode(404);
     }
 }

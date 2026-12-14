@@ -1,11 +1,14 @@
 package io.quarkus.grpc.protoc.plugin;
 
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.stream.Collectors;
@@ -75,8 +78,18 @@ public class MutinyGrpcGenerator extends Generator {
         try {
             Files.createDirectories(output);
             TypeScriptClientGenerator.GeneratedClient client = TypeScriptClientGenerator.render(protos);
-            Files.writeString(output.resolve("client.js"), client.javascript());
-            Files.writeString(output.resolve("client.d.ts"), client.declarations());
+            Set<String> names = new LinkedHashSet<>();
+            for (TypeScriptClientGenerator.GeneratedFile file : client.files()) {
+                names.add(file.name());
+                Files.writeString(output.resolve(file.name()), file.content());
+            }
+            try (DirectoryStream<Path> children = Files.newDirectoryStream(output)) {
+                for (Path child : children) {
+                    if (Files.isRegularFile(child) && !names.contains(child.getFileName().toString())) {
+                        Files.delete(child);
+                    }
+                }
+            }
         } catch (java.io.IOException e) {
             throw new GeneratorException("Failed to write the gRPC web client to " + output + ": " + e.getMessage());
         }

@@ -42,12 +42,12 @@ public class GrpcWebDisabledTest {
     @Test
     void webClientIsNotServedWhenDisabled() throws Exception {
         try (GrpcWebClient client = new GrpcWebClient(8081)) {
-            GrpcWebClient.Exchange javascript = client.exchange(io.vertx.core.http.HttpVersion.HTTP_1_1,
+            GrpcWebClient.Exchange index = client.exchange(io.vertx.core.http.HttpVersion.HTTP_1_1,
+                    io.vertx.core.http.HttpMethod.GET, "/grpc/index.js", null, null, null);
+            GrpcWebClient.Exchange service = client.exchange(io.vertx.core.http.HttpVersion.HTTP_1_1,
                     io.vertx.core.http.HttpMethod.GET, "/grpc/client.js", null, null, null);
-            GrpcWebClient.Exchange declarations = client.exchange(io.vertx.core.http.HttpVersion.HTTP_1_1,
-                    io.vertx.core.http.HttpMethod.GET, "/grpc/client.d.ts", null, null, null);
-            assertThat(javascript.status()).isEqualTo(404);
-            assertThat(declarations.status()).isEqualTo(404);
+            assertThat(index.status()).isEqualTo(404);
+            assertThat(service.status()).isEqualTo(404);
         }
     }
 

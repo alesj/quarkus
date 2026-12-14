@@ -20,46 +20,89 @@ import com.google.protobuf.DescriptorProtos.MethodDescriptorProto;
 import com.google.protobuf.DescriptorProtos.ServiceDescriptorProto;
 
 import io.quarkus.grpc.protoc.plugin.TypeScriptClientGenerator.GeneratedClient;
+import io.quarkus.grpc.protoc.plugin.TypeScriptClientGenerator.GeneratedFile;
 
 class TypeScriptClientGeneratorTest {
 
     @Test
-    void rendersJavascriptModuleAndDeclarations() {
+    void rendersOneModulePerServiceAndSharedTypes() {
         GeneratedClient client = TypeScriptClientGenerator.render(java.util.List.of(shelfProto()));
+        String javascript = client.content("shelf.Shelf.js");
+        String declarations = client.content("shelf.Shelf.d.ts");
+        String types = client.content("types.d.ts");
+        String index = client.content("index.js");
 
-        assertThat(client.javascript()).startsWith(TypeScriptClientGenerator.GENERATED_HEADER);
-        assertThat(client.declarations()).startsWith(TypeScriptClientGenerator.GENERATED_HEADER);
-
-        assertThat(client.declarations()).contains("export type Color = \"RED\" | \"BLUE\";");
-        assertThat(client.declarations()).contains("export interface Nested {\n  label?: string;\n}");
-        assertThat(client.declarations()).contains("export interface Item {");
-        assertThat(client.declarations()).contains("itemId?: string;");
-        assertThat(client.declarations()).contains("count?: number;");
-        assertThat(client.declarations()).contains("color?: Color;");
-        assertThat(client.declarations()).contains("nested?: Nested;");
-        assertThat(client.declarations()).contains("tag?: string[];");
-        assertThat(client.declarations())
+        assertThat(javascript).startsWith(TypeScriptClientGenerator.GENERATED_HEADER);
+        assertThat(declarations).startsWith(TypeScriptClientGenerator.GENERATED_HEADER);
+        assertThat(types).contains("export type Color = \"RED\" | \"BLUE\";");
+        assertThat(types).contains("export interface Nested {\n  label?: string;\n}");
+        assertThat(types).contains("export interface Item {");
+        assertThat(types).contains("itemId?: string;");
+        assertThat(types).contains("count?: number;");
+        assertThat(types).contains("color?: Color;");
+        assertThat(types).contains("nested?: Nested;");
+        assertThat(types).contains("tag?: string[];");
+        assertThat(declarations).contains("import type { Item } from \"./types.js\";");
+        assertThat(declarations)
                 .contains("export function getItem(input: Item, init?: RequestInit): Promise<Item>;");
-        assertThat(client.declarations())
+        assertThat(declarations)
                 .contains("export function watchItem(input: Item, init?: RequestInit): AsyncGenerator<Item>;");
-        assertThat(client.declarations())
+        assertThat(declarations)
                 .contains("export function createItem(input: Item, init?: RequestInit): Promise<Item>;");
-        assertThat(client.declarations()).contains("Skipped Upload");
-        assertThat(client.declarations()).doesNotContain("function upload");
-        assertThat(client.declarations()).doesNotContain("JSON.stringify");
+        assertThat(declarations).contains("Skipped Upload");
+        assertThat(declarations).doesNotContain("function upload");
+        assertThat(declarations).doesNotContain("JSON.stringify");
+        assertThat(declarations).doesNotContain("export interface");
 
-        assertThat(client.javascript()).contains("export async function getItem(input, init) {");
-        assertThat(client.javascript()).contains("/v1/items/${encodeURIComponent(String(input.itemId ?? \"\"))}");
-        assertThat(client.javascript()).contains("query.set(\"count\"");
-        assertThat(client.javascript()).contains("export async function* watchItem(input, init) {");
-        assertThat(client.javascript()).contains("text/event-stream");
-        assertThat(client.javascript()).contains("JSON.stringify(input)");
-        assertThat(client.javascript()).contains("export async function createItem(input, init) {");
-        assertThat(client.javascript()).contains("Skipped Upload");
-        assertThat(client.javascript()).doesNotContain("function upload");
-        assertThat(client.javascript()).doesNotContain("export interface");
-        assertThat(client.javascript()).doesNotContain(" as ");
-        assertThat(client.javascript()).doesNotContain(": Promise");
+        assertThat(javascript).contains("export async function getItem(input, init) {");
+        assertThat(javascript).contains("/v1/items/${encodeURIComponent(String(input.itemId ?? \"\"))}");
+        assertThat(javascript).contains("query.set(\"count\"");
+        assertThat(javascript).contains("export async function* watchItem(input, init) {");
+        assertThat(javascript).contains("text/event-stream");
+        assertThat(javascript).contains("JSON.stringify(input)");
+        assertThat(javascript).contains("export async function createItem(input, init) {");
+        assertThat(javascript).contains("Skipped Upload");
+        assertThat(javascript).doesNotContain("function upload");
+        assertThat(javascript).doesNotContain("export interface");
+        assertThat(javascript).doesNotContain(" as ");
+        assertThat(javascript).doesNotContain(": Promise");
+        assertThat(javascript).doesNotContain("getItem2");
+        assertThat(index).isEqualTo(client.content("index.d.ts"));
+        assertThat(index).contains("export * as Shelf from \"./shelf.Shelf.js\";");
+        assertThat(client.content("client.js")).isNull();
+        assertThat(client.content("types.js")).isNull();
+    }
+
+    @Test
+    void sameNamesInTwoPackagesStayDistinct() {
+        GeneratedClient client = TypeScriptClientGenerator.render(java.util.List.of(catalogProto("shelf"),
+                catalogProto("warehouse")));
+
+        String shelf = client.content("shelf.Shelf.js");
+        String warehouse = client.content("warehouse.Shelf.js");
+        assertThat(shelf).contains("export async function getItem(input, init) {");
+        assertThat(shelf).contains("export async function getItemBinding1(input, init) {");
+        assertThat(shelf).doesNotContain("getItem2");
+        assertThat(warehouse).contains("export async function getItem(input, init) {");
+        assertThat(warehouse).doesNotContain("getItem2");
+        assertThat(warehouse).doesNotContain("getItemBinding1");
+
+        String types = client.content("types.d.ts");
+        assertThat(types).contains("export interface shelf_Item {");
+        assertThat(types).contains("export interface warehouse_Item {");
+        assertThat(types).contains("export type shelf_Color = \"RED\" | \"BLUE\";");
+        assertThat(types).contains("export type warehouse_Color = \"RED\" | \"BLUE\";");
+        assertThat(types).doesNotContain("export interface Item {");
+        assertThat(types).doesNotContain("export type Color =");
+
+        assertThat(client.content("shelf.Shelf.d.ts"))
+                .contains("import type { shelf_Item } from \"./types.js\";")
+                .contains("export function getItem(input: shelf_Item, init?: RequestInit): Promise<shelf_Item>;")
+                .contains("export function getItemBinding1(input: shelf_Item, init?: RequestInit): Promise<shelf_Item>;");
+        assertThat(client.content("index.js"))
+                .contains("export * as shelf_Shelf from \"./shelf.Shelf.js\";")
+                .contains("export * as warehouse_Shelf from \"./warehouse.Shelf.js\";")
+                .doesNotContain("export * as Shelf from");
     }
 
     @Test
@@ -67,13 +110,16 @@ class TypeScriptClientGeneratorTest {
         assumeTrue(commandAvailable("node"), "node is not installed; Quarkus CI does not require it");
         Path dir = writeClient(Files.createTempDirectory("quarkus-grpc-web"));
         Files.writeString(dir.resolve("check.mjs"), """
-                import { getItem, watchItem, createItem } from "./client.js";
-                if (typeof getItem !== "function") process.exit(2);
-                if (watchItem.constructor.name !== "AsyncGeneratorFunction") process.exit(3);
-                if (typeof createItem !== "function") process.exit(4);
+                import { Shelf } from "./index.js";
+                import { getItem, watchItem, createItem } from "./shelf.Shelf.js";
+                if (typeof Shelf.getItem !== "function") process.exit(2);
+                if (Shelf.watchItem.constructor.name !== "AsyncGeneratorFunction") process.exit(3);
+                if (typeof getItem !== "function" || typeof createItem !== "function") process.exit(4);
+                if (watchItem.constructor.name !== "AsyncGeneratorFunction") process.exit(5);
                 """);
 
-        assertThat(run(dir, "node", "--check", "client.js")).isZero();
+        assertThat(run(dir, "node", "--check", "index.js")).isZero();
+        assertThat(run(dir, "node", "--check", "shelf.Shelf.js")).isZero();
         assertThat(run(dir, "node", "check.mjs")).isZero();
     }
 
@@ -83,12 +129,14 @@ class TypeScriptClientGeneratorTest {
         assumeTrue(commandAvailable("tsc"), "tsc is not installed; the declaration check is skipped without adding npm");
         Path dir = writeClient(Files.createTempDirectory("quarkus-grpc-web"));
         Files.writeString(dir.resolve("usage.ts"), """
-                import { getItem, watchItem } from "./client.js";
+                import { Shelf } from "./index.js";
+                import type { Item } from "./types.js";
 
                 async function main(): Promise<void> {
-                  const item = await getItem({ itemId: "1", count: 2, color: "RED", nested: { label: "n" }, tag: ["a"] });
-                  const stream = watchItem({ itemId: "1" });
-                  void item;
+                  const item: Item = { itemId: "1", count: 2, color: "RED", nested: { label: "n" }, tag: ["a"] };
+                  const loaded: Promise<Item> = Shelf.getItem(item);
+                  const stream: AsyncGenerator<Item> = Shelf.watchItem(item);
+                  void loaded;
                   void stream;
                 }
                 void main();
@@ -100,8 +148,9 @@ class TypeScriptClientGeneratorTest {
     private static Path writeClient(Path dir) throws IOException {
         GeneratedClient client = TypeScriptClientGenerator.render(java.util.List.of(shelfProto()));
         Files.writeString(dir.resolve("package.json"), "{\"type\":\"module\"}\n");
-        Files.writeString(dir.resolve("client.js"), client.javascript());
-        Files.writeString(dir.resolve("client.d.ts"), client.declarations());
+        for (GeneratedFile file : client.files()) {
+            Files.writeString(dir.resolve(file.name()), file.content());
+        }
         return dir;
     }
 
@@ -137,6 +186,41 @@ class TypeScriptClientGeneratorTest {
             Thread.currentThread().interrupt();
             return false;
         }
+    }
+
+    private static FileDescriptorProto catalogProto(String packageName) {
+        String itemType = "." + packageName + ".Item";
+        HttpRule.Builder rule = HttpRule.newBuilder().setGet("/v1/" + packageName + "/{item_id}");
+        if ("shelf".equals(packageName)) {
+            rule.addAdditionalBindings(HttpRule.newBuilder().setGet("/v1/shelf/legacy/{item_id}"));
+        }
+        DescriptorProto item = DescriptorProto.newBuilder()
+                .setName("Item")
+                .addField(FieldDescriptorProto.newBuilder()
+                        .setName("color")
+                        .setNumber(1)
+                        .setJsonName("color")
+                        .setType(FieldDescriptorProto.Type.TYPE_ENUM)
+                        .setTypeName("." + packageName + ".Color")
+                        .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL))
+                .build();
+        return FileDescriptorProto.newBuilder()
+                .setName(packageName + ".proto")
+                .setPackage(packageName)
+                .addEnumType(EnumDescriptorProto.newBuilder()
+                        .setName("Color")
+                        .addValue(DescriptorProtos.EnumValueDescriptorProto.newBuilder().setName("RED").setNumber(0))
+                        .addValue(DescriptorProtos.EnumValueDescriptorProto.newBuilder().setName("BLUE").setNumber(1)))
+                .addMessageType(item)
+                .addService(ServiceDescriptorProto.newBuilder()
+                        .setName("Shelf")
+                        .addMethod(MethodDescriptorProto.newBuilder()
+                                .setName("GetItem")
+                                .setInputType(itemType)
+                                .setOutputType(itemType)
+                                .setOptions(DescriptorProtos.MethodOptions.newBuilder()
+                                        .setExtension(AnnotationsProto.http, rule.build()))))
+                .build();
     }
 
     private static FileDescriptorProto shelfProto() {
