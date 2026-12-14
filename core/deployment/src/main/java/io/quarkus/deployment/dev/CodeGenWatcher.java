@@ -40,6 +40,21 @@ class CodeGenWatcher {
             properties.putAll(context.getBuildSystemProperties());
             final Config config = CodeGenerator.getConfig(curatedApplication.getApplicationModel(), LaunchMode.DEVELOPMENT,
                     properties, deploymentClassLoader);
+            // `mvn quarkus:dev` runs generate-code before the application starts. QuarkusDevModeTest
+            // does not, so the first request would miss generated output (for example the gRPC web
+            // client under META-INF/resources). Generate once up front in that mode. Later edits are
+            // handled by the watcher, which still skips its own first scan.
+            if (context.isTest()) {
+                codeGenLock.lock();
+                try {
+                    for (CodeGenData codeGen : codeGens) {
+                        CodeGenerator.trigger(deploymentClassLoader, codeGen,
+                                curatedApplication.getApplicationModel(), config, false);
+                    }
+                } finally {
+                    codeGenLock.unlock();
+                }
+            }
             for (CodeGenData codeGen : codeGens) {
                 for (String ext : codeGen.provider.inputExtensions()) {
                     watchers.add(new FSWatchUtil.Watcher(codeGen.sourceDir, ext,

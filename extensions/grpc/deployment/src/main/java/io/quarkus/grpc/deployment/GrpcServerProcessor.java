@@ -7,6 +7,7 @@ import static io.quarkus.grpc.deployment.GrpcDotNames.MUTINY_SERVICE;
 import static io.quarkus.grpc.deployment.GrpcDotNames.NON_BLOCKING;
 import static io.quarkus.grpc.deployment.GrpcDotNames.RUN_ON_VIRTUAL_THREAD;
 import static io.quarkus.grpc.deployment.GrpcDotNames.TRANSACTIONAL;
+import static io.quarkus.grpc.deployment.GrpcDotNames.TRANSCODING_SERVICE_METHOD;
 import static io.quarkus.grpc.deployment.GrpcInterceptors.MICROMETER_INTERCEPTORS;
 
 import java.lang.reflect.Modifier;
@@ -71,6 +72,7 @@ import io.quarkus.deployment.builditem.ServiceStartBuildItem;
 import io.quarkus.deployment.builditem.ShutdownContextBuildItem;
 import io.quarkus.deployment.builditem.nativeimage.ReflectiveClassBuildItem;
 import io.quarkus.deployment.builditem.nativeimage.RuntimeInitializedClassBuildItem;
+import io.quarkus.deployment.builditem.nativeimage.ServiceProviderBuildItem;
 import io.quarkus.deployment.recording.RecorderContext;
 import io.quarkus.grpc.GrpcService;
 import io.quarkus.grpc.auth.DefaultAuthExceptionHandlerProvider;
@@ -888,7 +890,8 @@ public class GrpcServerProcessor {
             VertxBuildItem vertx, Capabilities capabilities,
             List<FilterBuildItem> filterBuildItems,
             ValidationPhaseBuildItem validationPhase,
-            BeanContainerBuildItem beanContainerBuildItem) {
+            BeanContainerBuildItem beanContainerBuildItem,
+            TranscodingServiceClassesBuildItem transcodingClasses) {
 
         // Build the list of blocking methods per service implementation
         Map<String, List<String>> blocking = new HashMap<>();
@@ -917,9 +920,6 @@ public class GrpcServerProcessor {
                             .filter(filter -> filter.getPriority() == SecurityHandlerPriorities.AUTHENTICATION
                                     || filter.getPriority() == SecurityHandlerPriorities.AUTHORIZATION)
                             .collect(Collectors.toMap(f -> f.getPriority() * -1, FilterBuildItem::getHandler));
-                    // for the moment being, the main router doesn't have QuarkusErrorHandler, but we need to make
-                    // sure that exceptions raised during proactive authentication or HTTP authorization are handled
-                    recorder.addMainRouterErrorHandler(routerRuntimeValue);
                 }
             } else {
                 routerRuntimeValue = routerBuildItem.getHttpRouter();
@@ -935,7 +935,8 @@ public class GrpcServerProcessor {
             recorder.initializeGrpcServer(bindableServiceBeanStream.isEmpty(), beanContainerBuildItem.getValue(),
                     vertx.getVertx(), routerRuntimeValue,
                     shutdown, blocking, virtuals, launchModeBuildItem.getLaunchMode(),
-                    capabilities.isPresent(Capability.SECURITY), securityHandlers);
+                    capabilities.isPresent(Capability.SECURITY), securityHandlers,
+                    routerBuildItem.getMainRouter() != null, transcodingClasses.getClasses());
             return new ServiceStartBuildItem(GRPC_SERVER);
         }
         return null;
@@ -1010,6 +1011,41 @@ public class GrpcServerProcessor {
                 recorder.initGrpcSecurityInterceptor(blocking, beanContainer.getValue());
             }
         }
+    }
+
+    @BuildStep
+    void registerTranscodingClassesForReflection(TranscodingServiceClassesBuildItem transcodingClasses,
+            BuildProducer<ReflectiveClassBuildItem> reflectiveClasses) {
+        for (String className : transcodingClasses.getClasses()) {
+            reflectiveClasses.produce(ReflectiveClassBuildItem.builder(className).fields(true).build());
+        }
+    }
+
+    /**
+     * Vert.x discovers {@code TranscodingInvoker} with {@code ServiceLoader.load(GrpcHttpInvoker.class)}.
+     * Native images are built with {@code -H:-UseServiceLoaderFeature}, so that lookup is empty and every
+     * transcoded HTTP call is answered as an unimplemented method (HTTP 500).
+     */
+    @BuildStep
+    ServiceProviderBuildItem registerTranscodingInvoker() {
+        return ServiceProviderBuildItem.allProvidersFromClassPath("io.vertx.grpc.server.impl.GrpcHttpInvoker");
+    }
+
+    @BuildStep
+    TranscodingServiceClassesBuildItem collectTranscodingClasses(CombinedIndexBuildItem combinedIndex) {
+        var classes = combinedIndex.getIndex().getAllKnownImplementors(GrpcDotNames.MUTINY_GRPC);
+        return new TranscodingServiceClassesBuildItem(collectTranscodingClassesHelper(classes));
+    }
+
+    static Set<String> collectTranscodingClassesHelper(Collection<ClassInfo> classes) {
+        var res = new HashSet<String>();
+        for (ClassInfo aClass : classes) {
+            if (aClass.fields().stream()
+                    .anyMatch(f -> f.type().name().equals(TRANSCODING_SERVICE_METHOD) && Modifier.isStatic(f.flags()))) {
+                res.add(aClass.name().toString());
+            }
+        }
+        return res;
     }
 
 }
