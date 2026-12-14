@@ -40,67 +40,30 @@ For Gradle, add the following dependency to your project:
 implementation 'io.quarkus:quarkus-grpc'
 ----
 
-== Selecting a gRPC server
+== The gRPC server
 
-Quarkus provides two implementations of the gRPC server: gRPC Java (based on Netty) and Vert.x.
-Both of them support TLS.
+Quarkus serves gRPC with the Vert.x gRPC server on the Quarkus HTTP server.
+There is no separate Netty gRPC server and no `quarkus.grpc.server.use-separate-server` setting.
+gRPC and HTTP share `quarkus.http.port` (8080 by default, 8081 in tests).
+TLS, HTTP/2, and CORS are the HTTP server's settings.
 
-One of the advantages of the Vert.x based server is the ability to use a single server to handle HTTP requests and gRPC requests. This is useful if you want to expose both REST and gRPC endpoints on the same port. This is not possible with the gRPC Java server (using a separate server).
-
-To select the gRPC server implementation, set the `quarkus.grpc.server.use-separate-server` property in your `application.properties` file:
-
-[source,properties,subs=attributes+]
-----
-# Use the Vert.x based server
-quarkus.grpc.server.use-separate-server=false
-----
-
-We recommend the usage of the Vert.x based gRPC server, as it is more flexible and better integrated in the Quarkus ecosystem.
-
-IMPORTANT: You cannot use both servers at the same time.
+When `quarkus.http.root-path` is not `/`, gRPC is mounted on the main router so its paths stay at the server root.
 
 == Performance tuning for large messages
 
-When working with large gRPC messages, you may need to tune the HTTP/2 flow control window size to achieve optimal throughput.
-
-=== Unified server mode (Vert.x-based)
-
-When using the unified server mode (`quarkus.grpc.server.use-separate-server=false`), you can configure the HTTP/2 connection window size:
+When working with large gRPC messages, tune the HTTP/2 connection window:
 
 [source,properties,subs=attributes+]
 ----
-quarkus.grpc.server.use-separate-server=false
 quarkus.http.http2-connection-window-size=104857600 # 100MB
 ----
 
-The `quarkus.http.http2-connection-window-size` property sets the HTTP/2 connection window size in bytes. The default value is `-1`, which reuses the initial window size setting (typically 64KB). For large messages, increasing this value can significantly improve throughput.
-
-=== Separate server mode (gRPC Java/Netty-based)
-
-When using the separate server mode (`quarkus.grpc.server.use-separate-server=true`), you can configure the flow control window using a `ServerBuilderCustomizer`:
-
-[source,java]
-----
-import io.grpc.netty.NettyServerBuilder;
-import io.quarkus.grpc.api.ServerBuilderCustomizer;
-import jakarta.enterprise.context.ApplicationScoped;
-
-@ApplicationScoped
-public class GrpcServerCustomizer implements ServerBuilderCustomizer<NettyServerBuilder> {
-    @Override
-    public void customize(NettyServerBuilder builder) {
-        builder.initialFlowControlWindow(100 * 1024 * 1024); // 100MB
-    }
-}
-----
-
-NOTE: The separate server mode provides more direct control over Netty-specific settings but requires a dedicated port for gRPC traffic.
+The default is `-1`, which reuses the initial window size (typically 64KB).
 
 == Listening on a Random Port
 
-If you don't want to specify a port you can set `quarkus.http.port=0` and `quarkus.http.test-port=0` when using Vert.x
-(`quarkus.grpc.server.use-separate-server=false)` or `quarkus.grpc.server.port=0` and `quarkus.grpc.server.test-port=0`
-when using the gRPC server. A random open port will be picked by the OS, and a log message printed in the console.
+Set `quarkus.http.port=0` and `quarkus.http.test-port=0`.
+A random open port is picked by the OS, and a log message is printed in the console.
 
 To retrieve the real port, use the `io.quarkus.grpc.runtime.GrpcServer` API, which can be injected into the application
 code as a CDI Bean:
@@ -173,7 +136,6 @@ If you use the Vert.x based server, you can configure TLS by setting the followi
 
 [source,properties,subs=attributes+]
 ----
-quarkus.grpc.server.use-separate-server=false
 quarkus.grpc.server.plain-text=false
 
 quarkus.tls.key-store.p12.path=grpc-tls-keystore.p12
@@ -189,8 +151,6 @@ You can also configure the server directly using the following properties:
 
 [source,properties,subs=attributes+]
 ----
-quarkus.grpc.server.use-separate-server=false
-
 quarkus.grpc.server.plain-text=false
 quarkus.http.ssl.certificate.key-store-file=target/certs/grpc-tls-keystore.p12
 quarkus.http.ssl.certificate.key-store-password=*****
@@ -201,8 +161,6 @@ You can use `key-store-file` and `key-store-password` to configure the keystore 
 
 [source,properties,subs=attributes+]
 ----
-quarkus.grpc.server.use-separate-server=false
-
 quarkus.grpc.server.plain-text=false
 quarkus.http.ssl.certificate.files=target/certs/grpc-tls.crt
 quarkus.http.ssl.certificate.key-files=target/certs/grpc-tls.key
@@ -212,20 +170,6 @@ quarkus.http.insecure-requests=disabled
 NOTE: The `quarkus.http.insecure-requests` property is used to disable insecure requests.
 
 NOTE: When TLS is enabled, it covers both HTTP and gRPC traffic.
-
-=== With the gRPC Java server
-
-If you use the gRPC Java server, you can configure TLS by setting the following properties in your `application.properties` file:
-
-[source,properties,subs=attributes+]
-----
-quarkus.grpc.server.ssl.certificate=tls/server.pem
-quarkus.grpc.server.ssl.key=tls/server.key
-
-quarkus.grpc.server.plain-text=false
-----
-
-This server only supports `PEM` format for the certificate and the key.
 
 == Configuring TLS for gRPC clients
 
@@ -293,7 +237,7 @@ You can configure mutual TLS (mTLS) for gRPC services and clients.
 
 === Using the centralized TLS configuration
 
-When using the Quarkus HTTP server (`quarkus.grpc.server.use-separate-server=false`) and Quarkus gRPC client (`quarkus.grpc.clients.hello.use-quarkus-grpc-client=true`), you can configure mTLS by setting the following properties in your `application.properties` file:
+gRPC uses the Quarkus HTTP server. With the Quarkus gRPC client (`quarkus.grpc.clients.hello.use-quarkus-grpc-client=true`), configure mTLS as follows:
 
 [source,properties,subs=attributes+]
 ----
@@ -314,19 +258,16 @@ quarkus.grpc.clients.hello.use-quarkus-grpc-client=true
 quarkus.http.ssl.client-auth=REQUIRED # Enable mTLS
 quarkus.http.insecure-requests=disabled
 quarkus.http.tls-configuration-name=my-server
-quarkus.grpc.server.use-separate-server=false
 quarkus.grpc.server.plain-text=false
 ----
 
 === Direct configuration
 
-When using the gRPC Java server, you can configure mTLS by setting the following properties in your `application.properties` file:
-When using the Vert.x based server and Vert.x-based client, you can configure mTLS by setting the following properties in your `application.properties` file:
+Configure mTLS on the Quarkus HTTP server and the Vert.x gRPC client:
 
 [source,properties,subs=attributes+]
 ----
 # Server side:
-quarkus.grpc.server.use-separate-server=false
 quarkus.grpc.server.plain-text=false # Force the client to use TLS for the tests
 quarkus.http.ssl.certificate.key-store-file=target/certs/grpc-keystore.jks
 quarkus.http.ssl.certificate.key-store-password=****
@@ -350,7 +291,6 @@ If you use P12 format for the trust-store and the key-certificate, use the follo
 [source,properties,subs=attributes+]
 ----
 # Server side
-quarkus.grpc.server.use-separate-server=false
 quarkus.grpc.server.plain-text=false # Force the client to use TLS for the tests
 quarkus.http.ssl.certificate.key-store-file=target/certs/grpc-keystore.p12
 quarkus.http.ssl.certificate.key-store-password=****

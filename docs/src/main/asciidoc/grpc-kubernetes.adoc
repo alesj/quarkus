@@ -45,7 +45,7 @@ The Quarkus Kubernetes will bind the HTTP server using the port name `http` and 
 quarkus.kubernetes.ingress.target-port=grpc
 ----
 
-TIP: If you configure Quarkus to use the same port for both HTTP and gRPC servers with the property `quarkus.grpc.server.use-separate-server=false`, then you don't need to change the default `target-port`.
+TIP: gRPC is served on the HTTP port, so the default ingress `target-port` already reaches it.
 
 Finally, we need to generate the Kubernetes manifests by running the command in a terminal:
 

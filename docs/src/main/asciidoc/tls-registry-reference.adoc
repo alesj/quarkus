@@ -146,7 +146,6 @@ quarkus.grpc.clients.hello.use-quarkus-grpc-client=true
 quarkus.http.ssl.client-auth=REQUIRED # Enable mTLS
 quarkus.http.insecure-requests=disabled
 quarkus.http.tls-configuration-name=my-server
-quarkus.grpc.server.use-separate-server=false
 quarkus.grpc.server.plain-text=false
 ----
 +
