@@ -10,6 +10,7 @@ import static org.hamcrest.Matchers.is;
 import org.junit.jupiter.api.Test;
 
 import io.quarkus.grpc.GrpcClient;
+import io.quarkus.test.junit.DisabledOnIntegrationTest;
 import io.quarkus.test.junit.QuarkusTest;
 
 @QuarkusTest
@@ -19,6 +20,7 @@ class TranscodingTest {
     MutinyTranscodingServiceGrpc.MutinyTranscodingServiceStub client;
 
     @Test
+    @DisabledOnIntegrationTest("The gRPC client is injected into this test, which a packaged application cannot do")
     void testRegularGrpc() {
         EchoResponse response = client.getSimple(
                 SinglePathRequest.newBuilder().setItemId("item-123").build())

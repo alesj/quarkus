@@ -72,6 +72,7 @@ import io.quarkus.deployment.builditem.ServiceStartBuildItem;
 import io.quarkus.deployment.builditem.ShutdownContextBuildItem;
 import io.quarkus.deployment.builditem.nativeimage.ReflectiveClassBuildItem;
 import io.quarkus.deployment.builditem.nativeimage.RuntimeInitializedClassBuildItem;
+import io.quarkus.deployment.builditem.nativeimage.ServiceProviderBuildItem;
 import io.quarkus.deployment.recording.RecorderContext;
 import io.quarkus.grpc.GrpcService;
 import io.quarkus.grpc.auth.DefaultAuthExceptionHandlerProvider;
@@ -1018,6 +1019,16 @@ public class GrpcServerProcessor {
         for (String className : transcodingClasses.getClasses()) {
             reflectiveClasses.produce(ReflectiveClassBuildItem.builder(className).fields(true).build());
         }
+    }
+
+    /**
+     * Vert.x discovers {@code TranscodingInvoker} with {@code ServiceLoader.load(GrpcHttpInvoker.class)}.
+     * Native images are built with {@code -H:-UseServiceLoaderFeature}, so that lookup is empty and every
+     * transcoded HTTP call is answered as an unimplemented method (HTTP 500).
+     */
+    @BuildStep
+    ServiceProviderBuildItem registerTranscodingInvoker() {
+        return ServiceProviderBuildItem.allProvidersFromClassPath("io.vertx.grpc.server.impl.GrpcHttpInvoker");
     }
 
     @BuildStep
