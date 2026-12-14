@@ -26,4 +26,16 @@ public interface GrpcServerConfiguration {
      * gRPC compression, e.g. "gzip"
      */
     Optional<String> compression();
+
+    /**
+     * Allow gRPC-Web ({@code application/grpc-web} and {@code application/grpc-web-text}), including over HTTP/1.1.
+     * <p>
+     * When this is {@code false} (the default), those protocols are removed from the Vert.x gRPC server, so a browser
+     * client is rejected on both HTTP/1.1 and HTTP/2. Plain {@code application/grpc} stays HTTP/2-only either way.
+     * <p>
+     * Cross-origin browser calls also need {@code quarkus.http.cors.*}. Expose {@code grpc-status} and
+     * {@code grpc-message} via {@code quarkus.http.cors.exposed-headers}.
+     */
+    @WithDefault("false")
+    boolean grpcWeb();
 }

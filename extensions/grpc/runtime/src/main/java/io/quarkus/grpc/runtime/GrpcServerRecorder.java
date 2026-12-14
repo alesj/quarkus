@@ -44,8 +44,12 @@ import io.quarkus.runtime.RuntimeValue;
 import io.quarkus.runtime.ShutdownContext;
 import io.quarkus.runtime.annotations.Recorder;
 import io.quarkus.vertx.http.runtime.QuarkusErrorHandler;
+import io.quarkus.vertx.http.runtime.VertxHttpConfig;
+import io.quarkus.vertx.http.runtime.cors.CORSConfig;
+import io.quarkus.vertx.http.runtime.cors.CORSFilter;
 import io.quarkus.vertx.http.runtime.security.HttpAuthenticator;
 import io.quarkus.vertx.http.runtime.security.HttpSecurityUtils;
+import io.quarkus.vertx.http.runtime.security.SecurityHandlerPriorities;
 import io.quarkus.virtual.threads.VirtualThreadsRecorder;
 import io.vertx.core.Context;
 import io.vertx.core.Handler;
@@ -58,6 +62,7 @@ import io.vertx.ext.web.RoutingContext;
 import io.vertx.grpc.common.GrpcMessageDecoder;
 import io.vertx.grpc.common.GrpcMessageEncoder;
 import io.vertx.grpc.common.ServiceMethod;
+import io.vertx.grpc.server.GrpcProtocol;
 import io.vertx.grpc.server.GrpcServerOptions;
 import io.vertx.grpc.server.GrpcServerRequest;
 import io.vertx.grpc.transcoding.TranscodingServiceMethod;
@@ -71,10 +76,14 @@ public class GrpcServerRecorder {
     private static volatile List<GrpcServiceDefinition> services = Collections.emptyList();
 
     private static final Pattern GRPC_CONTENT_TYPE = Pattern.compile("^application/grpc.*");
+    private static final String GRPC_WEB_CONTENT_TYPE_PREFIX = "application/grpc-web";
     private final RuntimeValue<GrpcConfiguration> runtimeConfig;
+    private final RuntimeValue<VertxHttpConfig> httpConfig;
 
-    public GrpcServerRecorder(final RuntimeValue<GrpcConfiguration> runtimeConfig) {
+    public GrpcServerRecorder(final RuntimeValue<GrpcConfiguration> runtimeConfig,
+            final RuntimeValue<VertxHttpConfig> httpConfig) {
         this.runtimeConfig = runtimeConfig;
+        this.httpConfig = httpConfig;
     }
 
     public static List<GrpcServiceDefinition> getServices() {
@@ -89,7 +98,7 @@ public class GrpcServerRecorder {
 
             @Override
             public void handle(RoutingContext event) {
-                if (isGrpc(event)) {
+                if (isGrpc(event, runtimeConfig.getValue().server().grpcWeb())) {
                     // this is for failures before that occurred before gRPC started processing, it could be:
                     // 1. authentication failure
                     // 2. internal error raised during authentication
@@ -109,7 +118,7 @@ public class GrpcServerRecorder {
             Map<String, List<String>> blockingMethodsPerService,
             Map<String, List<String>> virtualMethodsPerService,
             LaunchMode launchMode, boolean securityPresent, Map<Integer, Handler<RoutingContext>> securityHandlers,
-            Set<String> transcodingClasses) {
+            boolean onMainRouter, Set<String> transcodingClasses) {
         if (hasNoBindableServiceBeans && LaunchMode.current() != LaunchMode.DEVELOPMENT) {
             LOGGER.error("Unable to find beans exposing the `BindableService` interface - not starting the gRPC server");
             return;
@@ -120,7 +129,7 @@ public class GrpcServerRecorder {
 
         buildGrpcServer(vertx, configuration, routerSupplier, shutdown, blockingMethodsPerService, virtualMethodsPerService,
                 beanContainer.beanInstance(GrpcContainer.class), launchMode, securityPresent, securityHandlers,
-                transcodingClasses);
+                onMainRouter, transcodingClasses);
     }
 
     // TODO -- handle XDS
@@ -128,8 +137,9 @@ public class GrpcServerRecorder {
             ShutdownContext shutdown, Map<String, List<String>> blockingMethodsPerService,
             Map<String, List<String>> virtualMethodsPerService,
             GrpcContainer grpcContainer, LaunchMode launchMode, boolean securityPresent,
-            Map<Integer, Handler<RoutingContext>> securityHandlers, Set<String> transcodingClasses) {
+            Map<Integer, Handler<RoutingContext>> securityHandlers, boolean onMainRouter, Set<String> transcodingClasses) {
 
+        final boolean grpcWeb = configuration.grpcWeb();
         HashSet<String> transcodingPaths = new HashSet<>();
         List<? extends Class<?>> transcodingClassesLoaded = transcodingClasses.stream().map(name -> {
             try {
@@ -171,6 +181,12 @@ public class GrpcServerRecorder {
 
         if (!configuration.maxInboundMessageSize().isEmpty()) {
             options.setMaxMessageSize(configuration.maxInboundMessageSize().getAsInt());
+        }
+        // Applied after customizers so quarkus.grpc.server.grpc-web is the source of truth.
+        // Vert.x enables WEB and WEB_TEXT by default, including on HTTP/2, which would bypass the routing check.
+        if (!grpcWeb) {
+            options.removeEnabledProtocol(GrpcProtocol.WEB);
+            options.removeEnabledProtocol(GrpcProtocol.WEB_TEXT);
         }
         var server = GrpcIoServer.server(vertx, options);
         List<ServerInterceptor> globalInterceptors = grpcContainer.getSortedGlobalInterceptors();
@@ -231,6 +247,11 @@ public class GrpcServerRecorder {
         }
 
         Router router = routerSupplier.getValue();
+        if (onMainRouter) {
+            // The HTTP CORS filter is installed on the application router. A non-default root path serves gRPC
+            // from the main router, which does not inherit that filter.
+            installMainRouterCors(router, grpcWeb);
+        }
         if (securityHandlers != null) {
             for (Map.Entry<Integer, Handler<RoutingContext>> e : securityHandlers.entrySet()) {
                 Handler<RoutingContext> handler = e.getValue();
@@ -240,7 +261,7 @@ public class GrpcServerRecorder {
                     public void handle(RoutingContext ctx) {
                         // Transcoding requests arrive in plain HTTP, so isGrpc(ctx) will return false.
                         // We must hence check isGrpcTranscoding to make sure authentication is not skipped
-                        if (!isGrpc(ctx) && !isGrpcTranscoding(ctx, transcodingPaths)) {
+                        if (!isGrpc(ctx, grpcWeb) && !isGrpcTranscoding(ctx, transcodingPaths)) {
                             ctx.next();
                         } else if (isAuthenticationHandler && ctx.get(HttpAuthenticator.class.getName()) != null) {
                             // this IF branch shouldn't be invoked with current implementation
@@ -274,7 +295,7 @@ public class GrpcServerRecorder {
 
         Route route = router.route()
                 .handler(ctx -> {
-                    if (isGrpc(ctx) || isGrpcTranscoding(ctx, transcodingPaths)) {
+                    if (isGrpc(ctx, grpcWeb) || isGrpcTranscoding(ctx, transcodingPaths)) {
                         if (securityPresent) {
                             GrpcSecurityInterceptor.propagateSecurityIdentityWithDuplicatedCtx(ctx);
                         }
@@ -284,12 +305,14 @@ public class GrpcServerRecorder {
                                 capturedVertxContext.runOnContext(new Handler<Void>() {
                                     @Override
                                     public void handle(Void unused) {
+                                        prepareGrpcWebResponse(ctx);
                                         routingContextAware(server, ctx);
                                     }
                                 });
                                 return;
                             }
                         }
+                        prepareGrpcWebResponse(ctx);
                         routingContextAware(server, ctx);
                     } else {
                         ctx.next();
@@ -298,6 +321,22 @@ public class GrpcServerRecorder {
         shutdown.addShutdownTask(route::remove); // remove this route at shutdown, this should reset it
 
         initHealthStorage();
+    }
+
+    /**
+     * gRPC-Web over HTTP/1.1 writes the first message before Vert.x marks the response chunked.
+     * That write is dropped. Marking the response chunked first keeps unary and the first stream message.
+     */
+    private static void prepareGrpcWebResponse(RoutingContext context) {
+        HttpServerRequest request = context.request();
+        HttpVersion version = request.version();
+        if (!HttpVersion.HTTP_1_0.equals(version) && !HttpVersion.HTTP_1_1.equals(version)) {
+            return;
+        }
+        String header = request.getHeader("content-type");
+        if (header != null && header.toLowerCase(Locale.ROOT).contains("grpc-web")) {
+            context.response().setChunked(true);
+        }
     }
 
     private static void routingContextAware(GrpcIoServer server, RoutingContext context) {
@@ -310,16 +349,46 @@ public class GrpcServerRecorder {
         }
     }
 
-    // TODO -- handle Avro, plain text ... when supported / needed
-    private static boolean isGrpc(RoutingContext rc) {
-        HttpServerRequest request = rc.request();
-        HttpVersion version = request.version();
+    /**
+     * The same predicate the route, the copied security handlers, and the main-router failure handler use.
+     * Plain {@code application/grpc} is HTTP/2 only. gRPC-Web content types are admitted on HTTP/1.x only when
+     * {@code grpcWeb} is true.
+     */
+    static boolean isGrpc(HttpVersion version, String contentTypeHeader, boolean grpcWeb) {
+        if (contentTypeHeader == null || contentTypeHeader.isBlank()) {
+            return false;
+        }
+        String contentType = contentTypeHeader.toLowerCase(Locale.ROOT);
+        int parameters = contentType.indexOf(';');
+        if (parameters >= 0) {
+            contentType = contentType.substring(0, parameters).trim();
+        } else {
+            contentType = contentType.trim();
+        }
         if (HttpVersion.HTTP_1_0.equals(version) || HttpVersion.HTTP_1_1.equals(version)) {
+            if (grpcWeb && contentType.startsWith(GRPC_WEB_CONTENT_TYPE_PREFIX)) {
+                return true;
+            }
             LOGGER.debugf("Expecting %s, received %s - not a gRPC request", HttpVersion.HTTP_2, version);
             return false;
         }
-        String header = request.getHeader("content-type");
-        return header != null && GRPC_CONTENT_TYPE.matcher(header.toLowerCase(Locale.ROOT)).matches();
+        return GRPC_CONTENT_TYPE.matcher(contentType).matches();
+    }
+
+    private static boolean isGrpc(RoutingContext rc, boolean grpcWeb) {
+        HttpServerRequest request = rc.request();
+        return isGrpc(request.version(), request.getHeader("content-type"), grpcWeb);
+    }
+
+    private void installMainRouterCors(Router router, boolean grpcWeb) {
+        if (!grpcWeb) {
+            return;
+        }
+        CORSConfig cors = httpConfig.getValue().cors();
+        if (!cors.enabled()) {
+            return;
+        }
+        router.route().order(-1 * SecurityHandlerPriorities.CORS).handler(new CORSFilter(cors));
     }
 
     private static boolean isGrpcTranscoding(RoutingContext rc, Set<String> transcodingPaths) {

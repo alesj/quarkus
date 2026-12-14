@@ -938,7 +938,7 @@ public class GrpcServerProcessor {
                     vertx.getVertx(), routerRuntimeValue,
                     shutdown, blocking, virtuals, launchModeBuildItem.getLaunchMode(),
                     capabilities.isPresent(Capability.SECURITY), securityHandlers,
-                    transcodingClasses.getClasses());
+                    routerBuildItem.getMainRouter() != null, transcodingClasses.getClasses());
             return new ServiceStartBuildItem(GRPC_SERVER);
         }
         return null;
