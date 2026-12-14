@@ -62,34 +62,34 @@ public class MutinyGrpcGenerator extends Generator {
 
         List<ServiceContext> services = findServices(protosToGenerate, typeMap);
         validateServices(services);
-        writeTypeScriptClient(req.getParameter(), protosToGenerate);
+        writeWebClient(req.getParameter(), protosToGenerate);
         return generateFiles(services);
     }
 
-    private static void writeTypeScriptClient(String parameter, List<DescriptorProtos.FileDescriptorProto> protos)
+    private static void writeWebClient(String parameter, List<DescriptorProtos.FileDescriptorProto> protos)
             throws GeneratorException {
-        Path output = typescriptOutput(parameter);
+        Path output = webClientOutput(parameter);
         if (output == null) {
             return;
         }
         try {
-            if (output.getParent() != null) {
-                Files.createDirectories(output.getParent());
-            }
-            Files.writeString(output, TypeScriptClientGenerator.render(protos));
+            Files.createDirectories(output);
+            TypeScriptClientGenerator.GeneratedClient client = TypeScriptClientGenerator.render(protos);
+            Files.writeString(output.resolve("client.js"), client.javascript());
+            Files.writeString(output.resolve("client.d.ts"), client.declarations());
         } catch (java.io.IOException e) {
-            throw new GeneratorException("Failed to write the TypeScript client to " + output + ": " + e.getMessage());
+            throw new GeneratorException("Failed to write the gRPC web client to " + output + ": " + e.getMessage());
         }
     }
 
-    static Path typescriptOutput(String parameter) {
+    static Path webClientOutput(String parameter) {
         if (parameter == null || parameter.isBlank()) {
             return null;
         }
         for (String part : parameter.split(",")) {
             String trimmed = part.trim();
-            if (trimmed.startsWith("typescript_out=")) {
-                return Path.of(trimmed.substring("typescript_out=".length()));
+            if (trimmed.startsWith("web_client_out=")) {
+                return Path.of(trimmed.substring("web_client_out=".length()));
             }
         }
         return null;

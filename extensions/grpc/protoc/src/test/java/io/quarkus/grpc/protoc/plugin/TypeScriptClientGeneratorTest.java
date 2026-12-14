@@ -3,6 +3,7 @@ package io.quarkus.grpc.protoc.plugin;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -18,50 +19,124 @@ import com.google.protobuf.DescriptorProtos.FileDescriptorProto;
 import com.google.protobuf.DescriptorProtos.MethodDescriptorProto;
 import com.google.protobuf.DescriptorProtos.ServiceDescriptorProto;
 
+import io.quarkus.grpc.protoc.plugin.TypeScriptClientGenerator.GeneratedClient;
+
 class TypeScriptClientGeneratorTest {
 
     @Test
-    void rendersMessagesEnumsPathTemplatesAndStreaming() {
-        String typescript = TypeScriptClientGenerator.render(java.util.List.of(shelfProto()));
+    void rendersJavascriptModuleAndDeclarations() {
+        GeneratedClient client = TypeScriptClientGenerator.render(java.util.List.of(shelfProto()));
 
-        assertThat(typescript).contains("export type Color = \"RED\" | \"BLUE\";");
-        assertThat(typescript).contains("export interface Nested {\n  label?: string;\n}");
-        assertThat(typescript).contains("export interface Item {");
-        assertThat(typescript).contains("itemId?: string;");
-        assertThat(typescript).contains("count?: number;");
-        assertThat(typescript).contains("color?: Color;");
-        assertThat(typescript).contains("nested?: Nested;");
-        assertThat(typescript).contains("tag?: string[];");
-        assertThat(typescript).contains("export async function getItem(input: Item, init?: RequestInit): Promise<Item>");
-        assertThat(typescript).contains("/v1/items/${encodeURIComponent(String(input.itemId ?? \"\"))}");
-        assertThat(typescript).contains("query.set(\"count\"");
-        assertThat(typescript)
-                .contains("export async function* watchItem(input: Item, init?: RequestInit): AsyncGenerator<Item>");
-        assertThat(typescript).contains("text/event-stream");
-        assertThat(typescript).contains("JSON.stringify(input)");
-        assertThat(typescript).contains("export async function createItem(input: Item, init?: RequestInit): Promise<Item>");
-        assertThat(typescript).contains("Skipped Upload");
-        assertThat(typescript).doesNotContain("function upload");
+        assertThat(client.javascript()).startsWith(TypeScriptClientGenerator.GENERATED_HEADER);
+        assertThat(client.declarations()).startsWith(TypeScriptClientGenerator.GENERATED_HEADER);
+
+        assertThat(client.declarations()).contains("export type Color = \"RED\" | \"BLUE\";");
+        assertThat(client.declarations()).contains("export interface Nested {\n  label?: string;\n}");
+        assertThat(client.declarations()).contains("export interface Item {");
+        assertThat(client.declarations()).contains("itemId?: string;");
+        assertThat(client.declarations()).contains("count?: number;");
+        assertThat(client.declarations()).contains("color?: Color;");
+        assertThat(client.declarations()).contains("nested?: Nested;");
+        assertThat(client.declarations()).contains("tag?: string[];");
+        assertThat(client.declarations())
+                .contains("export function getItem(input: Item, init?: RequestInit): Promise<Item>;");
+        assertThat(client.declarations())
+                .contains("export function watchItem(input: Item, init?: RequestInit): AsyncGenerator<Item>;");
+        assertThat(client.declarations())
+                .contains("export function createItem(input: Item, init?: RequestInit): Promise<Item>;");
+        assertThat(client.declarations()).contains("Skipped Upload");
+        assertThat(client.declarations()).doesNotContain("function upload");
+        assertThat(client.declarations()).doesNotContain("JSON.stringify");
+
+        assertThat(client.javascript()).contains("export async function getItem(input, init) {");
+        assertThat(client.javascript()).contains("/v1/items/${encodeURIComponent(String(input.itemId ?? \"\"))}");
+        assertThat(client.javascript()).contains("query.set(\"count\"");
+        assertThat(client.javascript()).contains("export async function* watchItem(input, init) {");
+        assertThat(client.javascript()).contains("text/event-stream");
+        assertThat(client.javascript()).contains("JSON.stringify(input)");
+        assertThat(client.javascript()).contains("export async function createItem(input, init) {");
+        assertThat(client.javascript()).contains("Skipped Upload");
+        assertThat(client.javascript()).doesNotContain("function upload");
+        assertThat(client.javascript()).doesNotContain("export interface");
+        assertThat(client.javascript()).doesNotContain(" as ");
+        assertThat(client.javascript()).doesNotContain(": Promise");
     }
 
     @Test
-    void nodeCanParseTheGeneratedClient() throws Exception {
-        assumeTrue(new ProcessBuilder("node", "--version").start().waitFor() == 0,
-                "node is not installed; Quarkus CI does not require it");
-        Path file = Files.createTempFile("quarkus-grpc-client", ".ts");
-        Files.writeString(file, TypeScriptClientGenerator.render(java.util.List.of(shelfProto())));
-        Process process = new ProcessBuilder("node", "--experimental-strip-types", "--check", file.toString())
+    void nodeImportsTheModule() throws Exception {
+        assumeTrue(commandAvailable("node"), "node is not installed; Quarkus CI does not require it");
+        Path dir = writeClient(Files.createTempDirectory("quarkus-grpc-web"));
+        Files.writeString(dir.resolve("check.mjs"), """
+                import { getItem, watchItem, createItem } from "./client.js";
+                if (typeof getItem !== "function") process.exit(2);
+                if (watchItem.constructor.name !== "AsyncGeneratorFunction") process.exit(3);
+                if (typeof createItem !== "function") process.exit(4);
+                """);
+
+        assertThat(run(dir, "node", "--check", "client.js")).isZero();
+        assertThat(run(dir, "node", "check.mjs")).isZero();
+    }
+
+    @Test
+    void tscChecksUsageAgainstTheDeclarations() throws Exception {
+        assumeTrue(commandAvailable("node"), "node is not installed; Quarkus CI does not require it");
+        assumeTrue(commandAvailable("tsc"), "tsc is not installed; the declaration check is skipped without adding npm");
+        Path dir = writeClient(Files.createTempDirectory("quarkus-grpc-web"));
+        Files.writeString(dir.resolve("usage.ts"), """
+                import { getItem, watchItem } from "./client.js";
+
+                async function main(): Promise<void> {
+                  const item = await getItem({ itemId: "1", count: 2, color: "RED", nested: { label: "n" }, tag: ["a"] });
+                  const stream = watchItem({ itemId: "1" });
+                  void item;
+                  void stream;
+                }
+                void main();
+                """);
+        assertThat(run(dir, "tsc", "--noEmit", "--strict", "--module", "nodenext", "--moduleResolution", "nodenext",
+                "--target", "es2022", "--lib", "es2022,dom", "usage.ts")).isZero();
+    }
+
+    private static Path writeClient(Path dir) throws IOException {
+        GeneratedClient client = TypeScriptClientGenerator.render(java.util.List.of(shelfProto()));
+        Files.writeString(dir.resolve("package.json"), "{\"type\":\"module\"}\n");
+        Files.writeString(dir.resolve("client.js"), client.javascript());
+        Files.writeString(dir.resolve("client.d.ts"), client.declarations());
+        return dir;
+    }
+
+    @Test
+    void webClientParameterIsParsed() {
+        assertThat(MutinyGrpcGenerator.webClientOutput(null)).isNull();
+        assertThat(MutinyGrpcGenerator.webClientOutput("web_client_out=/tmp/grpc"))
+                .isEqualTo(java.nio.file.Path.of("/tmp/grpc"));
+        assertThat(MutinyGrpcGenerator.webClientOutput("other=1, web_client_out=/tmp/grpc")).isEqualTo(Path.of("/tmp/grpc"));
+    }
+
+    private static int run(Path directory, String... command) throws Exception {
+        Process process = new ProcessBuilder(command)
+                .directory(directory.toFile())
                 .redirectErrorStream(true)
                 .start();
         String output = new String(process.getInputStream().readAllBytes());
-        assertThat(process.waitFor()).as(output).isZero();
+        int status = process.waitFor();
+        assertThat(status).as(output).isZero();
+        return status;
     }
 
-    @Test
-    void typescriptParameterIsParsed() {
-        assertThat(MutinyGrpcGenerator.typescriptOutput(null)).isNull();
-        assertThat(MutinyGrpcGenerator.typescriptOutput("typescript_out=/tmp/grpc/client.ts"))
-                .isEqualTo(java.nio.file.Path.of("/tmp/grpc/client.ts"));
+    private static boolean commandAvailable(String command) {
+        try {
+            Process process = new ProcessBuilder(command, "--version")
+                    .redirectErrorStream(true)
+                    .start();
+            process.getInputStream().readAllBytes();
+            return process.waitFor() == 0;
+        } catch (IOException e) {
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
     private static FileDescriptorProto shelfProto() {

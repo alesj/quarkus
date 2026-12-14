@@ -113,6 +113,7 @@ public class GrpcCodeGen implements CodeGenProvider {
             log.info("Skipping gRPC code generation on user's request");
             return false;
         }
+        boolean webClient = WebClientPublisher.enabled(context);
         Path outDir = context.outDir();
         Path workDir = context.workDir();
         Path inputDir = CodeGenProvider.resolve(context.inputDir());
@@ -121,6 +122,9 @@ public class GrpcCodeGen implements CodeGenProvider {
         boolean useArgFile = context.config().getOptionalValue(USE_ARG_FILE, Boolean.class).orElse(false);
 
         try {
+            if (!webClient) {
+                WebClientPublisher.removeGenerated(context);
+            }
             List<String> protoFiles = new ArrayList<>();
             if (Files.isDirectory(inputDir)) {
                 try (Stream<Path> protoFilesPaths = Files.walk(inputDir)) {
@@ -211,6 +215,9 @@ public class GrpcCodeGen implements CodeGenProvider {
                             .formatted(protoFiles, outDir.toAbsolutePath(), String.join(" ", command)), e);
                 }
                 postprocessing(context, outDir);
+                if (webClient) {
+                    WebClientPublisher.publish(context);
+                }
                 log.info("Successfully finished generating and post-processing sources from proto files");
 
                 return true;
@@ -223,18 +230,15 @@ public class GrpcCodeGen implements CodeGenProvider {
         return false;
     }
 
-    public static final String TYPESCRIPT_CLIENT = "quarkus-grpc-web/client.ts";
+    public static final String WEB_CLIENT_STAGING = "quarkus-grpc-web";
 
     private static String quarkusPluginOut(CodeGenContext context, Path outDir) throws IOException {
-        boolean typescript = context.config().getOptionalValue("quarkus.grpc.codegen.typescript", Boolean.class).orElse(false);
-        if (!typescript) {
+        if (!WebClientPublisher.enabled(context)) {
             return outDir.toString();
         }
-        Path client = context.workDir().resolve(TYPESCRIPT_CLIENT);
-        if (client.getParent() != null) {
-            Files.createDirectories(client.getParent());
-        }
-        return "typescript_out=" + client.toAbsolutePath() + ":" + outDir;
+        Path client = context.workDir().resolve(WEB_CLIENT_STAGING);
+        Files.createDirectories(client);
+        return "web_client_out=" + client.toAbsolutePath() + ":" + outDir;
     }
 
     private static void invocationEnvironmentTuning(final Map<String, String> environment) {
