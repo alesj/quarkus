@@ -54,5 +54,18 @@ public interface GrpcBuildTimeConfig {
          */
         @WithDefault("false")
         boolean skip();
+
+        /**
+         * Generate a dependency-free TypeScript {@code fetch()} client for RPCs annotated with {@code google.api.http}.
+         * The file is served at {@link #typescriptPath()}.
+         */
+        @WithDefault("false")
+        boolean typescript();
+
+        /**
+         * URL path, under {@code quarkus.http.root-path}, of the generated TypeScript client.
+         */
+        @WithDefault("/grpc/client.ts")
+        String typescriptPath();
     }
 }

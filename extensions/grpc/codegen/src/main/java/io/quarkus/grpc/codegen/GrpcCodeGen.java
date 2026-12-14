@@ -167,7 +167,7 @@ public class GrpcCodeGen implements CodeGenProvider {
 
                 command.addAll(asList("--plugin=protoc-gen-grpc=" + executables.grpc,
                         "--plugin=protoc-gen-q-grpc=" + executables.quarkusGrpc,
-                        "--q-grpc_out=" + outDir,
+                        "--q-grpc_out=" + quarkusPluginOut(context, outDir),
                         "--grpc_out=" + outDir,
                         "--java_out=" + outDir));
 
@@ -221,6 +221,20 @@ public class GrpcCodeGen implements CodeGenProvider {
         }
 
         return false;
+    }
+
+    public static final String TYPESCRIPT_CLIENT = "quarkus-grpc-web/client.ts";
+
+    private static String quarkusPluginOut(CodeGenContext context, Path outDir) throws IOException {
+        boolean typescript = context.config().getOptionalValue("quarkus.grpc.codegen.typescript", Boolean.class).orElse(false);
+        if (!typescript) {
+            return outDir.toString();
+        }
+        Path client = context.workDir().resolve(TYPESCRIPT_CLIENT);
+        if (client.getParent() != null) {
+            Files.createDirectories(client.getParent());
+        }
+        return "typescript_out=" + client.toAbsolutePath() + ":" + outDir;
     }
 
     private static void invocationEnvironmentTuning(final Map<String, String> environment) {

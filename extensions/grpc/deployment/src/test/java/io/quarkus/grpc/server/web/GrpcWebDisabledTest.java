@@ -40,6 +40,15 @@ public class GrpcWebDisabledTest {
     }
 
     @Test
+    void typeScriptClientIsNotServedWhenDisabled() throws Exception {
+        try (GrpcWebClient client = new GrpcWebClient(8081)) {
+            GrpcWebClient.Exchange exchange = client.exchange(io.vertx.core.http.HttpVersion.HTTP_1_1,
+                    io.vertx.core.http.HttpMethod.GET, "/grpc/client.ts", null, null, null);
+            assertThat(exchange.status()).isEqualTo(404);
+        }
+    }
+
+    @Test
     void plainGrpcOnHttp1IsNotRouted() throws Exception {
         try (GrpcWebClient client = new GrpcWebClient(8081)) {
             GrpcWebClient.Result result = client.unary(HttpVersion.HTTP_1_1, GrpcWebClient.GRPC);

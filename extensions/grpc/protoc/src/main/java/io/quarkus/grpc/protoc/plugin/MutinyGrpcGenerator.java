@@ -1,5 +1,7 @@
 package io.quarkus.grpc.protoc.plugin;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -60,7 +62,37 @@ public class MutinyGrpcGenerator extends Generator {
 
         List<ServiceContext> services = findServices(protosToGenerate, typeMap);
         validateServices(services);
+        writeTypeScriptClient(req.getParameter(), protosToGenerate);
         return generateFiles(services);
+    }
+
+    private static void writeTypeScriptClient(String parameter, List<DescriptorProtos.FileDescriptorProto> protos)
+            throws GeneratorException {
+        Path output = typescriptOutput(parameter);
+        if (output == null) {
+            return;
+        }
+        try {
+            if (output.getParent() != null) {
+                Files.createDirectories(output.getParent());
+            }
+            Files.writeString(output, TypeScriptClientGenerator.render(protos));
+        } catch (java.io.IOException e) {
+            throw new GeneratorException("Failed to write the TypeScript client to " + output + ": " + e.getMessage());
+        }
+    }
+
+    static Path typescriptOutput(String parameter) {
+        if (parameter == null || parameter.isBlank()) {
+            return null;
+        }
+        for (String part : parameter.split(",")) {
+            String trimmed = part.trim();
+            if (trimmed.startsWith("typescript_out=")) {
+                return Path.of(trimmed.substring("typescript_out=".length()));
+            }
+        }
+        return null;
     }
 
     private static PluginProtos.CodeGeneratorRequest withExtensionRegistry(PluginProtos.CodeGeneratorRequest request)

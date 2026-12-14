@@ -10,7 +10,10 @@ import static io.quarkus.grpc.deployment.GrpcDotNames.TRANSACTIONAL;
 import static io.quarkus.grpc.deployment.GrpcDotNames.TRANSCODING_SERVICE_METHOD;
 import static io.quarkus.grpc.deployment.GrpcInterceptors.MICROMETER_INTERCEPTORS;
 
+import java.io.IOException;
 import java.lang.reflect.Modifier;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -72,6 +75,7 @@ import io.quarkus.deployment.builditem.ServiceStartBuildItem;
 import io.quarkus.deployment.builditem.ShutdownContextBuildItem;
 import io.quarkus.deployment.builditem.nativeimage.ReflectiveClassBuildItem;
 import io.quarkus.deployment.builditem.nativeimage.RuntimeInitializedClassBuildItem;
+import io.quarkus.deployment.pkg.builditem.OutputTargetBuildItem;
 import io.quarkus.deployment.recording.RecorderContext;
 import io.quarkus.grpc.GrpcService;
 import io.quarkus.grpc.auth.DefaultAuthExceptionHandlerProvider;
@@ -96,6 +100,7 @@ import io.quarkus.smallrye.health.deployment.spi.HealthBuildItem;
 import io.quarkus.vertx.deployment.VertxBuildItem;
 import io.quarkus.vertx.http.deployment.FilterBuildItem;
 import io.quarkus.vertx.http.deployment.VertxWebRouterBuildItem;
+import io.quarkus.vertx.http.deployment.spi.GeneratedStaticResourceBuildItem;
 import io.quarkus.vertx.http.runtime.security.SecurityHandlerPriorities;
 import io.vertx.core.Handler;
 import io.vertx.ext.web.Router;
@@ -1010,6 +1015,20 @@ public class GrpcServerProcessor {
                 recorder.initGrpcSecurityInterceptor(blocking, beanContainer.getValue());
             }
         }
+    }
+
+    @BuildStep
+    void serveTypeScriptClient(GrpcBuildTimeConfig config, OutputTargetBuildItem output,
+            BuildProducer<GeneratedStaticResourceBuildItem> staticResources) throws IOException {
+        if (!config.codegen().typescript()) {
+            return;
+        }
+        Path client = output.getOutputDirectory().resolve(io.quarkus.grpc.codegen.GrpcCodeGen.TYPESCRIPT_CLIENT);
+        if (!Files.isRegularFile(client)) {
+            log.debugf("TypeScript gRPC client was not generated at %s", client);
+            return;
+        }
+        staticResources.produce(new GeneratedStaticResourceBuildItem(config.codegen().typescriptPath(), client));
     }
 
     @BuildStep
