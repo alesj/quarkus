@@ -919,9 +919,6 @@ public class GrpcServerProcessor {
                             .filter(filter -> filter.getPriority() == SecurityHandlerPriorities.AUTHENTICATION
                                     || filter.getPriority() == SecurityHandlerPriorities.AUTHORIZATION)
                             .collect(Collectors.toMap(f -> f.getPriority() * -1, FilterBuildItem::getHandler));
-                    // for the moment being, the main router doesn't have QuarkusErrorHandler, but we need to make
-                    // sure that exceptions raised during proactive authentication or HTTP authorization are handled
-                    recorder.addMainRouterErrorHandler(routerRuntimeValue);
                 }
             } else {
                 routerRuntimeValue = routerBuildItem.getHttpRouter();
@@ -1012,6 +1009,14 @@ public class GrpcServerProcessor {
                 // provide GrpcSecurityInterceptor with blocking methods
                 recorder.initGrpcSecurityInterceptor(blocking, beanContainer.getValue());
             }
+        }
+    }
+
+    @BuildStep
+    void registerTranscodingClassesForReflection(TranscodingServiceClassesBuildItem transcodingClasses,
+            BuildProducer<ReflectiveClassBuildItem> reflectiveClasses) {
+        for (String className : transcodingClasses.getClasses()) {
+            reflectiveClasses.produce(ReflectiveClassBuildItem.builder(className).fields(true).build());
         }
     }
 

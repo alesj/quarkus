@@ -38,4 +38,13 @@ public interface GrpcServerConfiguration {
      */
     @WithDefault("false")
     boolean grpcWeb();
+
+    /**
+     * Expose gRPC methods that declare {@code google.api.http} as HTTP/JSON endpoints.
+     * <p>
+     * The proto annotation is the opt-in. This flag is a kill switch. When {@code false}, those paths are not
+     * registered and are not treated as gRPC by the router.
+     */
+    @WithDefault("true")
+    boolean transcoding();
 }

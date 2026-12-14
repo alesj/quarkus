@@ -110,4 +110,30 @@ service TranscodingService {
             body: "*"
         };
     }
+
+    rpc Watch(SinglePathRequest) returns (stream EchoResponse) {
+        option (google.api.http) = {
+            get: "/v1/items/{item_id}/watch"
+        };
+    }
+
+    rpc Missing(SinglePathRequest) returns (EchoResponse) {
+        option (google.api.http) = {
+            get: "/v1/items/{item_id}/missing"
+        };
+    }
+
+    rpc Invalid(SinglePathRequest) returns (EchoResponse) {
+        option (google.api.http) = {
+            get: "/v1/items/{item_id}/invalid"
+        };
+    }
+
+    // Client streaming is not transcoded. The HTTP path must not be registered.
+    rpc Upload(stream SinglePathRequest) returns (EchoResponse) {
+        option (google.api.http) = {
+            post: "/v1/uploads"
+            body: "*"
+        };
+    }
 }

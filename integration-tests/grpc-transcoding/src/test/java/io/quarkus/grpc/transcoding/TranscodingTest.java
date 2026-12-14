@@ -2,6 +2,7 @@ package io.quarkus.grpc.transcoding;
 
 import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 
 import org.junit.jupiter.api.Test;
@@ -111,5 +112,79 @@ class TranscodingTest {
                 .body("itemId", equalTo("item-123"))
                 .body("name", equalTo("Widget"))
                 .body("description", equalTo("A nice widget"));
+    }
+
+    @Test
+    void testGetWithoutContentType() {
+        given()
+                .when().get("/v1/items/item-123")
+                .then()
+                .statusCode(200)
+                .body("itemId", equalTo("item-123"));
+    }
+
+    @Test
+    void testServerStreamingSse() {
+        given()
+                .accept("text/event-stream")
+                .when().get("/v1/items/item-123/watch")
+                .then()
+                .statusCode(200)
+                .contentType(containsString("text/event-stream"))
+                .body(containsString("data:"))
+                .body(containsString("one"))
+                .body(containsString("two"));
+    }
+
+    @Test
+    void testServerStreamingNdjson() {
+        String body = given()
+                .accept("application/x-ndjson")
+                .when().get("/v1/items/item-123/watch")
+                .then()
+                .statusCode(200)
+                .contentType(containsString("application/x-ndjson"))
+                .extract().asString();
+        assertThat(body).contains("one").contains("two").doesNotContain("data:");
+    }
+
+    @Test
+    void testServerStreamingJsonArray() {
+        given()
+                .accept("application/json")
+                .when().get("/v1/items/item-123/watch")
+                .then()
+                .statusCode(200)
+                .body(containsString("["))
+                .body(containsString("one"))
+                .body(containsString("two"));
+    }
+
+    @Test
+    void testNotFoundMapsToHttp404() {
+        given()
+                .contentType("application/json")
+                .when().get("/v1/items/item-123/missing")
+                .then()
+                .statusCode(404);
+    }
+
+    @Test
+    void testInvalidArgumentMapsToHttp400() {
+        given()
+                .contentType("application/json")
+                .when().get("/v1/items/item-123/invalid")
+                .then()
+                .statusCode(400);
+    }
+
+    @Test
+    void testClientStreamingPathIsNotExposed() {
+        given()
+                .contentType("application/json")
+                .body("{}")
+                .when().post("/v1/uploads")
+                .then()
+                .statusCode(404);
     }
 }

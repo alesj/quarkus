@@ -202,9 +202,9 @@ public class MutinyGrpcGenerator extends Generator {
         methodContext.outputType = typeMap.toJavaTypeName(methodProto.getOutputType());
         methodContext.deprecated = methodProto.getOptions().getDeprecated();
         if (methodProto.getOptions() != null && methodProto.getOptions().hasExtension(AnnotationsProto.http)) {
-            if (methodProto.getClientStreaming() && methodProto.getServerStreaming()) {
+            if (methodProto.getClientStreaming()) {
                 log.log(Level.WARNING,
-                        "gRPC transcoding does not support bidi streaming; ignoring google.api.http annotation on {0}",
+                        "gRPC transcoding does not support client or bidi streaming; ignoring google.api.http annotation on {0}",
                         methodProto.getName());
             } else {
                 methodContext.transcodingContext = buildTranscodingContext(
@@ -463,6 +463,19 @@ public class MutinyGrpcGenerator extends Generator {
                 }
             }
             return s.toString();
+        }
+
+        public String transcodingCardinality() {
+            if (isManyInput && isManyOutput) {
+                return "BIDI_STREAMING";
+            }
+            if (isManyInput) {
+                return "CLIENT_STREAMING";
+            }
+            if (isManyOutput) {
+                return "SERVER_STREAMING";
+            }
+            return "UNARY";
         }
 
         public String methodNamePascalCase() {

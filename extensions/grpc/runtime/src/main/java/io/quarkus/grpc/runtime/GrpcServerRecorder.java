@@ -90,27 +90,6 @@ public class GrpcServerRecorder {
         return services;
     }
 
-    public void addMainRouterErrorHandler(RuntimeValue<Router> mainRouter) {
-        mainRouter.getValue().route().last().failureHandler(new Handler<>() {
-
-            private final Handler<RoutingContext> errorHandler = new QuarkusErrorHandler(LaunchMode.current().isDevOrTest(),
-                    false, Optional.empty());
-
-            @Override
-            public void handle(RoutingContext event) {
-                if (isGrpc(event, runtimeConfig.getValue().server().grpcWeb())) {
-                    // this is for failures before that occurred before gRPC started processing, it could be:
-                    // 1. authentication failure
-                    // 2. internal error raised during authentication
-                    // 3. unrelated failure
-                    // if there is an exception on the gRPC route, we should handle it because the most likely cause
-                    // of the failure is authentication; as for the '3.', this is better than having unhandled failures
-                    errorHandler.handle(event);
-                }
-            }
-        });
-    }
-
     public void initializeGrpcServer(boolean hasNoBindableServiceBeans, BeanContainer beanContainer,
             RuntimeValue<Vertx> vertxSupplier,
             RuntimeValue<Router> routerSupplier,
@@ -140,6 +119,9 @@ public class GrpcServerRecorder {
             Map<Integer, Handler<RoutingContext>> securityHandlers, boolean onMainRouter, Set<String> transcodingClasses) {
 
         final boolean grpcWeb = configuration.grpcWeb();
+        if (!configuration.transcoding()) {
+            transcodingClasses = Set.of();
+        }
         HashSet<String> transcodingPaths = new HashSet<>();
         List<? extends Class<?>> transcodingClassesLoaded = transcodingClasses.stream().map(name -> {
             try {
@@ -250,7 +232,10 @@ public class GrpcServerRecorder {
         if (onMainRouter) {
             // The HTTP CORS filter is installed on the application router. A non-default root path serves gRPC
             // from the main router, which does not inherit that filter.
-            installMainRouterCors(router, grpcWeb);
+            installMainRouterCors(router, grpcWeb || configuration.transcoding());
+            if (securityPresent) {
+                installMainRouterErrorHandler(router, grpcWeb, transcodingPaths);
+            }
         }
         if (securityHandlers != null) {
             for (Map.Entry<Integer, Handler<RoutingContext>> e : securityHandlers.entrySet()) {
@@ -306,6 +291,7 @@ public class GrpcServerRecorder {
                                     @Override
                                     public void handle(Void unused) {
                                         prepareGrpcWebResponse(ctx);
+                                        prepareTranscodingRequest(ctx, transcodingPaths);
                                         routingContextAware(server, ctx);
                                     }
                                 });
@@ -313,6 +299,7 @@ public class GrpcServerRecorder {
                             }
                         }
                         prepareGrpcWebResponse(ctx);
+                        prepareTranscodingRequest(ctx, transcodingPaths);
                         routingContextAware(server, ctx);
                     } else {
                         ctx.next();
@@ -336,6 +323,25 @@ public class GrpcServerRecorder {
         String header = request.getHeader("content-type");
         if (header != null && header.toLowerCase(Locale.ROOT).contains("grpc-web")) {
             context.response().setChunked(true);
+        }
+    }
+
+    /**
+     * Vert.x transcoding compares {@code Content-Type} with {@code application/json} using string equality and
+     * throws when the header is missing. A browser {@code fetch()} GET usually omits it.
+     */
+    private static void prepareTranscodingRequest(RoutingContext context, Set<String> transcodingPaths) {
+        if (!isGrpcTranscoding(context, transcodingPaths)) {
+            return;
+        }
+        String header = context.request().getHeader(io.vertx.core.http.HttpHeaders.CONTENT_TYPE);
+        if (header == null || header.isBlank()) {
+            context.request().headers().set(io.vertx.core.http.HttpHeaders.CONTENT_TYPE, "application/json");
+            return;
+        }
+        int parameters = header.indexOf(';');
+        if (parameters >= 0 && "application/json".equalsIgnoreCase(header.substring(0, parameters).trim())) {
+            context.request().headers().set(io.vertx.core.http.HttpHeaders.CONTENT_TYPE, "application/json");
         }
     }
 
@@ -380,8 +386,24 @@ public class GrpcServerRecorder {
         return isGrpc(request.version(), request.getHeader("content-type"), grpcWeb);
     }
 
-    private void installMainRouterCors(Router router, boolean grpcWeb) {
-        if (!grpcWeb) {
+    private void installMainRouterErrorHandler(Router router, boolean grpcWeb, Set<String> transcodingPaths) {
+        router.route().last().failureHandler(new Handler<>() {
+
+            private final Handler<RoutingContext> errorHandler = new QuarkusErrorHandler(LaunchMode.current().isDevOrTest(),
+                    false, Optional.empty());
+
+            @Override
+            public void handle(RoutingContext event) {
+                // Same predicate as the gRPC route, so transcoding and gRPC-Web auth failures are handled too.
+                if (isGrpc(event, grpcWeb) || isGrpcTranscoding(event, transcodingPaths)) {
+                    errorHandler.handle(event);
+                }
+            }
+        });
+    }
+
+    private void installMainRouterCors(Router router, boolean enabled) {
+        if (!enabled) {
             return;
         }
         CORSConfig cors = httpConfig.getValue().cors();

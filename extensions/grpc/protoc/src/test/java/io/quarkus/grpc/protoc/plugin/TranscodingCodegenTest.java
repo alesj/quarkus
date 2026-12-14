@@ -71,7 +71,32 @@ class TranscodingCodegenTest {
                         .build())
                 .build();
 
-        assertThat(build(options, false, true).transcodingContext).isNotNull();
+        MutinyGrpcGenerator.MethodContext serverStreaming = build(options, false, true);
+        assertThat(serverStreaming.transcodingContext).isNotNull();
+        assertThat(serverStreaming.transcodingCardinality()).isEqualTo("SERVER_STREAMING");
+    }
+
+    @Test
+    void transcodingContextIsNullForClientStreaming() {
+        DescriptorProtos.MethodOptions options = DescriptorProtos.MethodOptions.newBuilder()
+                .setExtension(AnnotationsProto.http, HttpRule.newBuilder()
+                        .setPost("/v1/uploads")
+                        .setBody("*")
+                        .build())
+                .build();
+
+        assertThat(build(options, true, false).transcodingContext).isNull();
+    }
+
+    @Test
+    void unaryTranscodingCardinality() {
+        DescriptorProtos.MethodOptions options = DescriptorProtos.MethodOptions.newBuilder()
+                .setExtension(AnnotationsProto.http, HttpRule.newBuilder()
+                        .setGet("/v1/items/{item_id}")
+                        .build())
+                .build();
+
+        assertThat(build(options).transcodingCardinality()).isEqualTo("UNARY");
     }
 
     @Test
