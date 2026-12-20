@@ -72,6 +72,7 @@ import io.quarkus.deployment.builditem.ServiceStartBuildItem;
 import io.quarkus.deployment.builditem.ShutdownContextBuildItem;
 import io.quarkus.deployment.builditem.nativeimage.ReflectiveClassBuildItem;
 import io.quarkus.deployment.builditem.nativeimage.RuntimeInitializedClassBuildItem;
+import io.quarkus.deployment.builditem.nativeimage.ServiceProviderBuildItem;
 import io.quarkus.deployment.recording.RecorderContext;
 import io.quarkus.grpc.GrpcService;
 import io.quarkus.grpc.auth.DefaultAuthExceptionHandlerProvider;
@@ -919,9 +920,6 @@ public class GrpcServerProcessor {
                             .filter(filter -> filter.getPriority() == SecurityHandlerPriorities.AUTHENTICATION
                                     || filter.getPriority() == SecurityHandlerPriorities.AUTHORIZATION)
                             .collect(Collectors.toMap(f -> f.getPriority() * -1, FilterBuildItem::getHandler));
-                    // for the moment being, the main router doesn't have QuarkusErrorHandler, but we need to make
-                    // sure that exceptions raised during proactive authentication or HTTP authorization are handled
-                    recorder.addMainRouterErrorHandler(routerRuntimeValue);
                 }
             } else {
                 routerRuntimeValue = routerBuildItem.getHttpRouter();
@@ -938,7 +936,7 @@ public class GrpcServerProcessor {
                     vertx.getVertx(), routerRuntimeValue,
                     shutdown, blocking, virtuals, launchModeBuildItem.getLaunchMode(),
                     capabilities.isPresent(Capability.SECURITY), securityHandlers,
-                    transcodingClasses.getClasses());
+                    routerBuildItem.getMainRouter() != null, transcodingClasses.getClasses());
             return new ServiceStartBuildItem(GRPC_SERVER);
         }
         return null;
@@ -1013,6 +1011,24 @@ public class GrpcServerProcessor {
                 recorder.initGrpcSecurityInterceptor(blocking, beanContainer.getValue());
             }
         }
+    }
+
+    @BuildStep
+    void registerTranscodingClassesForReflection(TranscodingServiceClassesBuildItem transcodingClasses,
+            BuildProducer<ReflectiveClassBuildItem> reflectiveClasses) {
+        for (String className : transcodingClasses.getClasses()) {
+            reflectiveClasses.produce(ReflectiveClassBuildItem.builder(className).fields(true).build());
+        }
+    }
+
+    /**
+     * Vert.x discovers {@code TranscodingInvoker} with {@code ServiceLoader.load(GrpcHttpInvoker.class)}.
+     * Native images are built with {@code -H:-UseServiceLoaderFeature}, so that lookup is empty and every
+     * transcoded HTTP call is answered as an unimplemented method (HTTP 500).
+     */
+    @BuildStep
+    ServiceProviderBuildItem registerTranscodingInvoker() {
+        return ServiceProviderBuildItem.allProvidersFromClassPath("io.vertx.grpc.server.impl.GrpcHttpInvoker");
     }
 
     @BuildStep

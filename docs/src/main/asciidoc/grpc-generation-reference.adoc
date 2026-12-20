@@ -350,3 +350,10 @@ mvn clean quarkus:dev -Dquarkus.grpc.protoc-path=/path/to/protoc
 IMPORTANT: Using this approach requires to have `protoc` installed locally. It will not download any `protoc` artifact.
 
 WARNING: Unfortunately, this only works for `protoc` and not for the Java plugin. The Java plugin is always downloaded.
+
+== Browser client
+
+Set `quarkus.grpc.codegen.web-client=true` to generate one `fetch()` module per service from `google.api.http` rules, plus `index.js` and `types.d.ts`.
+The files are written into the compiled static resources and served from `quarkus.grpc.codegen.web-client.path` (default `/grpc/`).
+`quarkus.grpc.codegen.web-client.output-dir` also copies them into the project.
+See xref:grpc-service-implementation.adoc#web-client[the service guide] for file names, clashes, and what happens when a file is already there.

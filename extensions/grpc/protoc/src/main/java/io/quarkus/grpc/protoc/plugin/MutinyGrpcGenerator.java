@@ -1,9 +1,14 @@
 package io.quarkus.grpc.protoc.plugin;
 
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.stream.Collectors;
@@ -60,7 +65,47 @@ public class MutinyGrpcGenerator extends Generator {
 
         List<ServiceContext> services = findServices(protosToGenerate, typeMap);
         validateServices(services);
+        writeWebClient(req.getParameter(), protosToGenerate);
         return generateFiles(services);
+    }
+
+    private static void writeWebClient(String parameter, List<DescriptorProtos.FileDescriptorProto> protos)
+            throws GeneratorException {
+        Path output = webClientOutput(parameter);
+        if (output == null) {
+            return;
+        }
+        try {
+            Files.createDirectories(output);
+            TypeScriptClientGenerator.GeneratedClient client = TypeScriptClientGenerator.render(protos);
+            Set<String> names = new LinkedHashSet<>();
+            for (TypeScriptClientGenerator.GeneratedFile file : client.files()) {
+                names.add(file.name());
+                Files.writeString(output.resolve(file.name()), file.content());
+            }
+            try (DirectoryStream<Path> children = Files.newDirectoryStream(output)) {
+                for (Path child : children) {
+                    if (Files.isRegularFile(child) && !names.contains(child.getFileName().toString())) {
+                        Files.delete(child);
+                    }
+                }
+            }
+        } catch (java.io.IOException e) {
+            throw new GeneratorException("Failed to write the gRPC web client to " + output + ": " + e.getMessage());
+        }
+    }
+
+    static Path webClientOutput(String parameter) {
+        if (parameter == null || parameter.isBlank()) {
+            return null;
+        }
+        for (String part : parameter.split(",")) {
+            String trimmed = part.trim();
+            if (trimmed.startsWith("web_client_out=")) {
+                return Path.of(trimmed.substring("web_client_out=".length()));
+            }
+        }
+        return null;
     }
 
     private static PluginProtos.CodeGeneratorRequest withExtensionRegistry(PluginProtos.CodeGeneratorRequest request)
@@ -202,9 +247,9 @@ public class MutinyGrpcGenerator extends Generator {
         methodContext.outputType = typeMap.toJavaTypeName(methodProto.getOutputType());
         methodContext.deprecated = methodProto.getOptions().getDeprecated();
         if (methodProto.getOptions() != null && methodProto.getOptions().hasExtension(AnnotationsProto.http)) {
-            if (methodProto.getClientStreaming() && methodProto.getServerStreaming()) {
+            if (methodProto.getClientStreaming()) {
                 log.log(Level.WARNING,
-                        "gRPC transcoding does not support bidi streaming; ignoring google.api.http annotation on {0}",
+                        "gRPC transcoding does not support client or bidi streaming; ignoring google.api.http annotation on {0}",
                         methodProto.getName());
             } else {
                 methodContext.transcodingContext = buildTranscodingContext(
@@ -463,6 +508,19 @@ public class MutinyGrpcGenerator extends Generator {
                 }
             }
             return s.toString();
+        }
+
+        public String transcodingCardinality() {
+            if (isManyInput && isManyOutput) {
+                return "BIDI_STREAMING";
+            }
+            if (isManyInput) {
+                return "CLIENT_STREAMING";
+            }
+            if (isManyOutput) {
+                return "SERVER_STREAMING";
+            }
+            return "UNARY";
         }
 
         public String methodNamePascalCase() {

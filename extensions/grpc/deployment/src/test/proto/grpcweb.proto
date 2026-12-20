@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+option java_multiple_files = true;
+option java_package = "io.quarkus.grpc.web.test";
+option java_outer_classname = "WebGreeterProto";
+
+package grpcweb;
+
+service WebGreeter {
+    rpc SayHello (HelloRequest) returns (HelloReply) {}
+    rpc SayHelloStream (HelloRequest) returns (stream HelloReply) {}
+}
+
+message HelloRequest {
+    string name = 1;
+}
+
+message HelloReply {
+    string message = 1;
+}

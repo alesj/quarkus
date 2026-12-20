@@ -1,0 +1,24 @@
+syntax = "proto3";
+
+package browser;
+
+import "google/api/annotations.proto";
+
+option java_multiple_files = true;
+option java_package = "io.quarkus.grpc.browser";
+
+service Browser {
+    rpc Hello (HelloRequest) returns (HelloReply) {
+        option (google.api.http) = {
+            get: "/v1/browser/{name}"
+        };
+    }
+}
+
+message HelloRequest {
+    string name = 1;
+}
+
+message HelloReply {
+    string message = 1;
+}

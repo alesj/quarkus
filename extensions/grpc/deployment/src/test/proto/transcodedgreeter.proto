@@ -1,0 +1,33 @@
+syntax = "proto3";
+
+package transcoded;
+
+import "google/api/annotations.proto";
+
+option java_multiple_files = true;
+option java_package = "io.quarkus.grpc.transcoded.test";
+option java_outer_classname = "TranscodedGreeterProto";
+
+service TranscodedGreeter {
+    rpc Greet (GreetRequest) returns (GreetReply) {
+        option (google.api.http) = {
+            get: "/v1/greet/{name}"
+        };
+    }
+    rpc Search (GreetRequest) returns (GreetReply) {
+        option (google.api.http) = {
+            custom: {
+                kind: "SEARCH"
+                path: "/v1/greet-search/{name}"
+            }
+        };
+    }
+}
+
+message GreetRequest {
+    string name = 1;
+}
+
+message GreetReply {
+    string message = 1;
+}

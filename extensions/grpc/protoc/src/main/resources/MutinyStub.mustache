@@ -152,6 +152,7 @@ public final class {{className}} implements io.quarkus.grpc.MutinyGrpc {
     public static final io.vertx.grpc.transcoding.TranscodingServiceMethod<{{inputType}}, {{outputType}}> {{methodName}} = io.vertx.grpc.transcoding.TranscodingServiceMethod.server(
             io.vertx.grpc.common.ServiceName.create({{packageName}}.{{serviceName}}Grpc.SERVICE_NAME),
             "{{methodNamePascalCase}}",
+            io.vertx.grpc.common.MethodCardinality.{{transcodingCardinality}},
             io.vertx.grpc.common.GrpcMessageEncoder.encoder(),
             io.vertx.grpc.common.GrpcMessageDecoder.decoder({{inputType}}.newBuilder()),
             {{methodName}}_OPTIONS);

@@ -1,6 +1,9 @@
 package io.quarkus.grpc.transcoding;
 
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
 import io.quarkus.grpc.GrpcService;
+import io.smallrye.mutiny.Multi;
 import io.smallrye.mutiny.Uni;
 
 @GrpcService
@@ -68,6 +71,23 @@ public class TranscodingServiceImpl extends MutinyTranscodingServiceGrpc.Transco
                         .setName(request.getItem().getName())
                         .setDescription(request.getItem().getDescription())
                         .build());
+    }
+
+    @Override
+    public Multi<EchoResponse> watch(SinglePathRequest request) {
+        return Multi.createFrom().items(
+                EchoResponse.newBuilder().setItemId(request.getItemId()).setName("one").build(),
+                EchoResponse.newBuilder().setItemId(request.getItemId()).setName("two").build());
+    }
+
+    @Override
+    public Uni<EchoResponse> missing(SinglePathRequest request) {
+        return Uni.createFrom().failure(new StatusRuntimeException(Status.NOT_FOUND.withDescription("missing")));
+    }
+
+    @Override
+    public Uni<EchoResponse> invalid(SinglePathRequest request) {
+        return Uni.createFrom().failure(new StatusRuntimeException(Status.INVALID_ARGUMENT.withDescription("bad")));
     }
 
     @Override

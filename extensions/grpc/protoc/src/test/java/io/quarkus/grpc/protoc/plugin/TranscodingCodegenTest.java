@@ -71,7 +71,32 @@ class TranscodingCodegenTest {
                         .build())
                 .build();
 
-        assertThat(build(options, false, true).transcodingContext).isNotNull();
+        MutinyGrpcGenerator.MethodContext serverStreaming = build(options, false, true);
+        assertThat(serverStreaming.transcodingContext).isNotNull();
+        assertThat(serverStreaming.transcodingCardinality()).isEqualTo("SERVER_STREAMING");
+    }
+
+    @Test
+    void transcodingContextIsNullForClientStreaming() {
+        DescriptorProtos.MethodOptions options = DescriptorProtos.MethodOptions.newBuilder()
+                .setExtension(AnnotationsProto.http, HttpRule.newBuilder()
+                        .setPost("/v1/uploads")
+                        .setBody("*")
+                        .build())
+                .build();
+
+        assertThat(build(options, true, false).transcodingContext).isNull();
+    }
+
+    @Test
+    void unaryTranscodingCardinality() {
+        DescriptorProtos.MethodOptions options = DescriptorProtos.MethodOptions.newBuilder()
+                .setExtension(AnnotationsProto.http, HttpRule.newBuilder()
+                        .setGet("/v1/items/{item_id}")
+                        .build())
+                .build();
+
+        assertThat(build(options).transcodingCardinality()).isEqualTo("UNARY");
     }
 
     @Test
@@ -226,6 +251,34 @@ class TranscodingCodegenTest {
         assertThat(content).contains(
                 "TranscodingServiceMethod<io.quarkus.grpc.test.TestRequest, io.quarkus.grpc.test.TestResponse> getItem");
         assertThat(content).contains("GrpcMessageDecoder.decoder(io.quarkus.grpc.test.TestRequest.newBuilder())");
+    }
+
+    @Test
+    void stubContainsTranscodingFieldsForCustomVerb() throws GeneratorException {
+        DescriptorProtos.MethodOptions options = DescriptorProtos.MethodOptions.newBuilder()
+                .setExtension(AnnotationsProto.http, HttpRule.newBuilder()
+                        .setCustom(com.google.api.CustomHttpPattern.newBuilder()
+                                .setKind("SEARCH")
+                                .setPath("/v1/items/{item_id}:search"))
+                        .build())
+                .build();
+
+        PluginProtos.CodeGeneratorRequest request = requestWith(
+                DescriptorProtos.ServiceDescriptorProto.newBuilder()
+                        .setName("TestService")
+                        .addMethod(DescriptorProtos.MethodDescriptorProto.newBuilder()
+                                .setName("SearchItems")
+                                .setInputType(".test.TestRequest")
+                                .setOutputType(".test.TestResponse")
+                                .setOptions(options)
+                                .build())
+                        .build());
+
+        String content = stub(request);
+        assertThat(content).contains("searchItems_OPTIONS");
+        assertThat(content).contains("HttpMethod.valueOf(\"SEARCH\")");
+        assertThat(content).contains("\"/v1/items/{item_id}:search\"");
+        assertThat(content).contains("MethodCardinality.UNARY");
     }
 
     @Test

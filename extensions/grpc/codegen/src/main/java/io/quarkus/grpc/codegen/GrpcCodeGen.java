@@ -113,6 +113,7 @@ public class GrpcCodeGen implements CodeGenProvider {
             log.info("Skipping gRPC code generation on user's request");
             return false;
         }
+        boolean webClient = WebClientPublisher.enabled(context);
         Path outDir = context.outDir();
         Path workDir = context.workDir();
         Path inputDir = CodeGenProvider.resolve(context.inputDir());
@@ -121,6 +122,9 @@ public class GrpcCodeGen implements CodeGenProvider {
         boolean useArgFile = context.config().getOptionalValue(USE_ARG_FILE, Boolean.class).orElse(false);
 
         try {
+            if (!webClient) {
+                WebClientPublisher.removeGenerated(context);
+            }
             List<String> protoFiles = new ArrayList<>();
             if (Files.isDirectory(inputDir)) {
                 try (Stream<Path> protoFilesPaths = Files.walk(inputDir)) {
@@ -167,7 +171,7 @@ public class GrpcCodeGen implements CodeGenProvider {
 
                 command.addAll(asList("--plugin=protoc-gen-grpc=" + executables.grpc,
                         "--plugin=protoc-gen-q-grpc=" + executables.quarkusGrpc,
-                        "--q-grpc_out=" + outDir,
+                        "--q-grpc_out=" + quarkusPluginOut(context, outDir),
                         "--grpc_out=" + outDir,
                         "--java_out=" + outDir));
 
@@ -211,6 +215,9 @@ public class GrpcCodeGen implements CodeGenProvider {
                             .formatted(protoFiles, outDir.toAbsolutePath(), String.join(" ", command)), e);
                 }
                 postprocessing(context, outDir);
+                if (webClient) {
+                    WebClientPublisher.publish(context);
+                }
                 log.info("Successfully finished generating and post-processing sources from proto files");
 
                 return true;
@@ -221,6 +228,17 @@ public class GrpcCodeGen implements CodeGenProvider {
         }
 
         return false;
+    }
+
+    public static final String WEB_CLIENT_STAGING = "quarkus-grpc-web";
+
+    private static String quarkusPluginOut(CodeGenContext context, Path outDir) throws IOException {
+        if (!WebClientPublisher.enabled(context)) {
+            return outDir.toString();
+        }
+        Path client = context.workDir().resolve(WEB_CLIENT_STAGING);
+        Files.createDirectories(client);
+        return "web_client_out=" + client.toAbsolutePath() + ":" + outDir;
     }
 
     private static void invocationEnvironmentTuning(final Map<String, String> environment) {
